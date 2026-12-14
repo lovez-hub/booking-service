@@ -202,7 +202,7 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
   clickhouse:
-    image: clickhouse/clickhouse-server:26.8.65.19
+    image: clickhouse/clickhouse-server:26.11.17.11
     env_file: .env.analytics
     environment:
       CLICKHOUSE_DB: analytics
