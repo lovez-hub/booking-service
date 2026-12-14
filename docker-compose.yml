@@ -15,7 +15,7 @@ services:
       timeout: 2s
       retries: 20
   db:
-    image: postgres:16.16-alpine
+    image: postgres:19.0-alpine
     environment:
       POSTGRES_DB: rooms
       POSTGRES_USER: rooms
@@ -142,7 +142,7 @@ services:
     <<: *mail-topic-init
     command: ["--bootstrap-server", "kafka:9092", "--create", "--if-not-exists", "--topic", "room-booking.booking-affected-by-closure.v1", "--partitions", "3", "--replication-factor", "1", "--config", "cleanup.policy=delete", "--config", "retention.ms=604800000"]
   notifications-db:
-    image: postgres:16.16-alpine
+    image: postgres:19.0-alpine
     env_file: .env.notifications
     environment:
       POSTGRES_DB: notifications
