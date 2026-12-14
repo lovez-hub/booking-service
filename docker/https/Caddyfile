@@ -1,0 +1,10 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://{$BOOKING_HTTPS_HOST} {
+	tls {$BOOKING_TLS_CERT} {$BOOKING_TLS_KEY}
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy {$BOOKING_WEB_ADDR:127.0.0.1:8083}
+}

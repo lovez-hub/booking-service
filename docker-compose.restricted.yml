@@ -1,0 +1,16 @@
+# Use a separate project so demo accounts, JWT keys and data stay isolated.
+name: room-booking-restricted
+services:
+  api:
+    environment:
+      BOOKING_AUTH_MODE: restricted
+      JWT_SECRET: ""
+    ports: !reset []
+  analytics:
+    ports: !reset []
+  notifications:
+    ports: !reset []
+  mailpit:
+    ports: !reset []
+  grafana:
+    ports: !reset []

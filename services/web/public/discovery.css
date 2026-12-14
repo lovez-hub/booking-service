@@ -1,0 +1,56 @@
+#section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .15rem 1.15rem;
+  max-width: 74rem;
+  margin: 0 auto;
+  padding: .8rem 0 0;
+  border-bottom: 1px solid var(--line);
+}
+#section-nav a {
+  flex: none;
+  padding: .65rem .12rem;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  min-height: 2.75rem;
+  font-size: .86rem;
+}
+#section-nav a[aria-current="page"] { border-color: var(--green); color: var(--green); background: transparent; }
+#section-nav:not([hidden]) + #workspace-host .workspace { padding-top: clamp(1.5rem, 3.2vw, 3rem); }
+.discovery-grid { display: grid; grid-template-columns: minmax(17rem, .72fr) minmax(0, 1.28fr); align-items: start; gap: clamp(1.1rem, 3vw, 3rem); }
+.criteria-panel { display: grid; align-content: start; gap: 1.05rem; min-width: 0; }
+.criteria-panel label { display: block; min-width: 0; font-size: .88rem; font-weight: 600; }
+.criteria-panel label > input, .criteria-panel label > select, .criteria-panel label > textarea {
+  display: block; width: 100%; min-width: 0; margin-top: .35rem; font-size: 1rem; font-weight: 400;
+}
+.criteria-panel select, .criteria-panel textarea {
+  font: inherit; color: var(--ink); background: var(--surface);
+  min-height: 3.1rem; padding: .6rem .8rem; border: 1px solid var(--field-line); border-radius: var(--small-radius);
+}
+.criteria-panel textarea { resize: vertical; }
+.criteria-panel fieldset { display: grid; gap: .9rem; min-width: 0; border: 0; padding: 0; margin: 0; }
+.criteria-panel legend { font-weight: 650; font-size: 1.03rem; padding: 0; margin-bottom: .6rem; }
+.criteria-panel .criteria-fields { padding-top: .25rem; }
+.field-hint { display: block; color: var(--muted); font-weight: 400; font-size: .8rem; }
+.discovery-results {
+  border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius);
+  padding: clamp(1.1rem, 2.6vw, 2.4rem); min-width: 0; overflow-wrap: anywhere;
+}
+.section-title { font-size: 1.3rem; line-height: 1.25; letter-spacing: -.025em; }
+.section-description, .discovery-results .workspace-status { color: var(--muted); margin-top: .65rem; }
+.discovery-row { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1rem; padding: 1rem 0; }
+.discovery-row + .discovery-row { border-top: 1px solid var(--line); }
+.discovery-row:last-child { padding-bottom: 0; }
+.discovery-row .row-content { flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere; }
+.discovery-results > button { margin-top: 1rem; }
+.match-time { margin-top: .18rem; font-size: .93rem; }
+.subscription-board { min-width: 0; display: grid; gap: .85rem; }
+.board-tools { justify-self: end; }
+.subscription-state { display: inline-block; font-size: .81rem; font-weight: 550; color: var(--green); margin-top: .3rem; }
+@media (max-width: 740px) { .discovery-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 620px) {
+  #section-nav { gap: .1rem .7rem; }
+  .signed-in #navigation { flex-wrap: wrap; }
+  .signed-in #navigation a { padding-inline: .5rem; }
+  #section-nav a { font-size: .82rem; }
+}

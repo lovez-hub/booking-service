@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f2">
+  <title>Просвет — бронирование переговорных</title>
+  <link rel="icon" type="image/svg+xml" href="/mark.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/admin.css">
+  <link rel="stylesheet" href="/discovery.css">
+  <link rel="stylesheet" href="/booking-actions.css">
+  <link rel="stylesheet" href="/admin-operations.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">К содержимому</a>
+  <header class="masthead">
+    <div class="page-width header-inner">
+      <a class="brand" href="#rooms" aria-label="Просвет, главная"><img src="/mark.svg" alt="" width="34" height="34"><span>Просвет</span></a>
+      <span class="product-label">Рабочее пространство</span>
+      <nav id="navigation" aria-label="Разделы" hidden>
+        <a href="#rooms">Переговорные</a>
+        <a href="#bookings" data-role="user">Мои брони</a>
+        <a href="#subscriptions" data-role="user">Подписки</a>
+        <a href="#admin" data-role="admin">Администрирование</a>
+      </nav>
+      <div class="header-actions">
+        <button id="help-open" class="help-button" type="button" aria-label="Как это работает" aria-haspopup="dialog"><svg aria-hidden="true"><use href="/icons.svg#help"/></svg><span>Как это работает</span></button>
+        <button id="logout" type="button" hidden>Выйти</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="page-width" tabindex="-1">
+    <div id="entry" class="entry-layout">
+      <aside class="room-photo" aria-label="Бронирование переговорных">
+        <img class="interior" src="/media/meeting-room.webp" alt="Солнечная переговорная с овальным столом и оливковыми креслами" width="1122" height="1402" fetchpriority="high">
+        <div class="photo-date"><svg aria-hidden="true"><use href="/icons.svg#calendar"/></svg><time id="today"></time></div>
+        <div class="photo-caption"><span class="plan-mark" aria-hidden="true"></span><p>Бронирование<br>переговорных</p></div>
+      </aside>
+
+      <section class="auth-panel" aria-labelledby="entry-title">
+        <div class="auth-content">
+          <div class="door-tile" aria-hidden="true"><svg><use href="/icons.svg#door"/></svg></div>
+          <h1 id="entry-title">Вход в аккаунт</h1>
+          <p id="entry-description" class="intro">Войдите с рабочей почтой, чтобы выбрать комнату и время встречи.</p>
+          <form id="auth-form">
+            <label for="email">Рабочая почта</label>
+            <div class="input-wrap">
+              <svg aria-hidden="true"><use href="/icons.svg#mail"/></svg>
+              <input id="email" name="email" type="email" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="name@company.ru">
+            </div>
+            <label for="password">Пароль</label>
+            <div class="input-wrap">
+              <svg aria-hidden="true"><use href="/icons.svg#lock"/></svg>
+              <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="Введите пароль">
+              <button id="reveal" type="button" aria-label="Показать пароль" aria-pressed="false"><svg aria-hidden="true"><use href="/icons.svg#eye"/></svg></button>
+            </div>
+            <p class="form-error" id="auth-error" role="alert"></p>
+            <button type="submit" class="primary-button submit"><span id="submit-label">Войти</span><svg aria-hidden="true"><use href="/icons.svg#arrow"/></svg></button>
+          </form>
+          <p class="switch-mode"><span id="switch-prompt">Нет аккаунта?</span> <a id="switch-link" href="#register">Зарегистрироваться</a></p>
+        </div>
+      </section>
+    </div>
+    <nav id="section-nav" aria-label="Страницы раздела" hidden>
+      <a href="#rooms" data-section="rooms">По комнатам</a>
+      <a href="#search" data-section="rooms">Поиск по параметрам</a>
+      <a href="#admin" data-section="admin">Комнаты и расписания</a>
+      <a href="#closures" data-section="admin">Закрытия</a>
+      <a href="#journal" data-section="admin">Журнал броней</a>
+      <a href="#reports" data-section="admin">Суточный отчёт</a>
+    </nav>
+    <div id="workspace-host" hidden></div>
+  </main>
+
+  <footer class="page-width footer">
+    <span id="availability" class="availability"><i aria-hidden="true"></i><span>Проверяем связь</span></span>
+    <span class="local-clock"><svg aria-hidden="true"><use href="/icons.svg#clock"/></svg>Местное время <time id="local-time"></time></span>
+  </footer>
+
+  <dialog id="help" aria-labelledby="help-title">
+    <form method="dialog"><button class="close-button" aria-label="Закрыть" autofocus><svg aria-hidden="true"><use href="/icons.svg#close"/></svg></button></form>
+    <h2 id="help-title">Как забронировать переговорную</h2>
+    <ol class="guide" id="employee-guide">
+      <li><strong>Войдите с рабочей почтой</strong><span>Если вы здесь впервые, создайте аккаунт.</span></li>
+      <li><strong>Подберите время</strong><span>Откройте расписание комнаты или найдите интервал по всем переговорным. Если свободных мест нет, оформите подписку.</span></li>
+      <li><strong>Забронируйте встречу</strong><span>Выберите разовую встречу или еженедельную серию. В «Моих бронях» можно перенести встречу, отметить присутствие и скачать календарь.</span></li>
+    </ol>
+    <ol class="guide" id="admin-guide" hidden>
+      <li><strong>Добавьте переговорную</strong><span>В разделе «Администрирование» укажите название и характеристики комнаты.</span></li>
+      <li><strong>Задайте расписание</strong><span>Выберите дни недели и рабочие часы в UTC. Сотрудники увидят свободное время в своём часовом поясе.</span></li>
+      <li><strong>Управляйте доступностью</strong><span>В «Закрытиях» можно указать период ремонта и подобрать варианты для затронутых встреч. Журнал и суточный отчёт показывают использование переговорных.</span></li>
+    </ol>
+  </dialog>
+  <div id="notice" class="notice" role="status" aria-live="polite"></div>
+  <noscript>Для входа и бронирования включите JavaScript в браузере.</noscript>
+</body>
+</html>

@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package conference.v1;
+
+option go_package = "room-booking/internal/conference/v1;conferencev1";
+
+service ConferenceService {
+  // Repeated calls with the same booking UUID return the same meeting.
+  rpc EnsureMeeting(EnsureMeetingRequest) returns (EnsureMeetingResponse);
+}
+
+message EnsureMeetingRequest {
+  string booking_id = 1;
+}
+
+message EnsureMeetingResponse {
+  string conference_link = 1;
+}

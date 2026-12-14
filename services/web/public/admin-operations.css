@@ -1,0 +1,37 @@
+.op-body { min-width: 0; padding: clamp(1rem, 3vw, 2rem); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.op-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: .75rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+.op-toolbar label { min-width: 0; max-width: 100%; font-weight: 600; }
+.op-toolbar label > :is(input, select) { display: block; margin-top: .35rem; max-width: 100%; }
+.op-toolbar select { min-height: 2.75rem; width: min(100%, 22rem); font: inherit; font-weight: 400; color: var(--ink); background: var(--surface); padding: .4rem 1.75rem .4rem .8rem; border: 1px solid var(--field-line); border-radius: var(--small-radius); }
+.operations details { min-width: 0; }
+.operations summary { cursor: pointer; color: var(--green); font-weight: 600; padding-block: .65rem; overflow-wrap: anywhere; }
+.op-booking { border-block-start: 1px solid var(--line); }
+.op-booking summary > span, .op-booking summary > time { display: inline-block; margin: .15rem 1rem .15rem 0; }
+.op-booking summary > time { font-size: .88rem; font-weight: 400; color: var(--muted); }
+.op-booking .op-fields { padding-bottom: .85rem; }
+.op-fields { display: grid; grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr); gap: .35rem 1rem; margin: .5rem 0; font-size: .88rem; }
+.op-fields dt { color: var(--muted); }
+.op-fields dd { margin: 0; overflow-wrap: anywhere; }
+.op-pages, .op-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; margin: 1rem 0 0; }
+.op-pages button:disabled { opacity: .55; }
+.op-table-scroll { max-width: 100%; overflow: auto; }
+.op-table-scroll table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.op-table-scroll :is(th,td) { text-align: right; padding: .75rem .85rem; border-bottom: 1px solid var(--line); }
+.op-table-scroll th:first-child { text-align: left; min-width: 10rem; overflow-wrap: anywhere; }
+.op-table-scroll thead { font-size: .83rem; color: var(--muted); }
+.op-create { max-width: 43rem; margin: .5rem 0 1.6rem; }
+.op-create form { padding: .5rem 0; }
+.op-create button { justify-self: start; }
+.op-form-feedback:not(:empty), .op-closure-list { margin-top: .7rem; }
+.op-closure { padding-block: 1rem; border-top: 1px solid var(--line); }
+.op-closure h3, .op-affected h4 { margin: 0 0 .25rem; overflow-wrap: anywhere; }
+.op-affected-list { margin-block: .4rem; }
+.op-affected { padding: .75rem 1rem; margin-bottom: .5rem; border-radius: var(--small-radius); background: var(--canvas); }
+.op-alternatives { padding-inline-start: 1.25rem; }
+.op-closure .op-actions { margin-top: .5rem; }
+@media (max-width: 480px) {
+  .op-fields { grid-template-columns: minmax(0,1fr); gap: .1rem; }
+  .op-fields dd { margin-bottom: .4rem; }
+  .op-booking summary time { display: block; }
+  .op-create .admin-field-pair { grid-template-columns: minmax(0,1fr); }
+}

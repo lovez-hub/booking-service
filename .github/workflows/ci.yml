@@ -1,0 +1,119 @@
+name: Room Booking CI
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install pinned contract tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/bufbuild/buf/releases/download/v1.76.0/buf-Linux-x86_64 -o buf
+          curl -fsSL --retry 3 https://github.com/oasdiff/oasdiff/releases/download/v1.44.0/oasdiff_1.44.0_linux_amd64.tar.gz -o oasdiff.tar.gz
+          sha256sum -c - <<'HASHES'
+          a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8  buf
+          d718efa02a133d67b3615a877f606be45ca413707ddc7bd86ea886c32700f680  oasdiff.tar.gz
+          HASHES
+          tar -xzf oasdiff.tar.gz oasdiff
+          mkdir -p "$RUNNER_TEMP/contract-tools"
+          install -m 755 buf oasdiff "$RUNNER_TEMP/contract-tools"
+          echo "$RUNNER_TEMP/contract-tools" >> "$GITHUB_PATH"
+      - name: Check HTTP and gRPC compatibility
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ -n "$PR_BASE" ]]; then
+            base=$PR_BASE
+          elif [[ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]]; then
+            base=$PUSH_BEFORE
+            # A force push can remove the previous tip from reachable history.
+            git cat-file -e "$base^{commit}" || git fetch --no-tags origin "$base"
+          elif [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            base=$(git merge-base HEAD "origin/$DEFAULT_BRANCH")
+          else
+            base=$(git rev-list --first-parent --max-parents=0 HEAD)
+            if [[ "$base" == "$(git rev-parse HEAD)" ]]; then base=--initial; fi
+          fi
+          bash scripts/check-contracts.sh "$base"
+
+  verify:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+      - name: Install pinned checks
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-linux-amd64.tar.gz -o lint.tar.gz
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o gitleaks.tar.gz
+          sha256sum -c - <<'HASHES'
+          9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758  lint.tar.gz
+          551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz
+          HASHES
+          mkdir -p checks
+          tar -xzf lint.tar.gz -C checks --strip-components=1 golangci-lint-2.16.0-linux-amd64/golangci-lint
+          tar -xzf gitleaks.tar.gz -C checks gitleaks
+          GOBIN="$RUNNER_TEMP/checks" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          echo "$RUNNER_TEMP/checks" >> "$GITHUB_PATH"
+      - run: gitleaks dir --redact --no-banner .
+      - run: go mod tidy -diff
+      - run: go mod verify
+      - run: go vet -tags=integration,stream ./...
+      - run: make lint
+      - run: govulncheck ./...
+      - run: make test
+
+  integration:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: e2e/browser/package-lock.json
+      - run: node --test services/web/tests/*.test.mjs
+      - run: npm ci --ignore-scripts
+        working-directory: e2e/browser
+      - run: npm audit --audit-level=high
+        working-directory: e2e/browser
+      - run: make seed
+      - name: Check restricted Compose settings
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.restricted.yml --profile monitoring config --format json |
+            jq -e '
+              .name == "room-booking-restricted" and
+              .services.api.environment.BOOKING_AUTH_MODE == "restricted" and
+              .services.api.environment.JWT_SECRET == "" and
+              (.services | to_entries | map(select(.value.ports | length > 0) | .key)) == ["web"] and
+              (.services.web.ports | length) == 1 and
+              .services.web.ports[0].host_ip == "127.0.0.1"
+            '
+      - run: curl --fail --cacert secrets/tls/ca.crt https://localhost:8080/_info
+      - run: make integration
+      - run: make stream-test
+      - run: npx --no-install playwright install --with-deps chromium
+        working-directory: e2e/browser
+      - run: npm test
+        working-directory: e2e/browser
+      - if: always()
+        run: make down

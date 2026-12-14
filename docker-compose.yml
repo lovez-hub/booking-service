@@ -1,0 +1,334 @@
+services:
+  keys:
+    build:
+      context: .
+      dockerfile: docker/keys/Dockerfile
+    volumes:
+      - jwt_keys:/keys
+      - jwt_public:/public
+  redis:
+    image: redis:7.4.12-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  db:
+    image: postgres:16.16-alpine
+    environment:
+      POSTGRES_DB: rooms
+      POSTGRES_USER: rooms
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run make env first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rooms", "-d", "rooms"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  api:
+    build: .
+    environment:
+      BOOKING_AUTH_MODE: demo
+      DATABASE_URL: postgres://rooms:${POSTGRES_PASSWORD}@db:5432/rooms?sslmode=disable
+      REDIS_ADDR: redis:6379
+      CONFERENCE_URL: ${CONFERENCE_URL:-grpcs://conference-mock:8085}
+      SERVICE_TLS_CERT_FILE: /run/secrets/tls_cert
+      SERVICE_TLS_KEY_FILE: /run/secrets/tls_key
+      SSL_CERT_FILE: /run/secrets/tls_ca
+      CONFERENCE_WAIT_MODE: ${CONFERENCE_WAIT_MODE:-signal}
+      CONFERENCE_POLL_INTERVAL: ${CONFERENCE_POLL_INTERVAL:-500ms}
+      JWT_PRIVATE_KEY_PATH: /keys/private.pem
+      JWT_SECRET: ${JWT_SECRET:-}
+    secrets:
+      - tls_ca
+      - source: api_tls_cert
+        target: tls_cert
+      - source: api_tls_key
+        target: tls_key
+    volumes:
+      - jwt_keys:/keys:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      conference-mock:
+        condition: service_started
+      keys:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--cacert", "/run/secrets/tls_ca", "https://127.0.0.1:8080/_info"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  web:
+    build:
+      context: .
+      args: { SERVICE: web }
+    environment:
+      HTTP_ADDR: :8083
+      BOOKING_URL: https://api:8080
+      ANALYTICS_URL: https://analytics:8081
+      SSL_CERT_FILE: /run/secrets/tls_ca
+    secrets: [tls_ca]
+    ports:
+      - "127.0.0.1:8083:8083"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8083/"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  conference-mock:
+    build:
+      context: .
+      args: { SERVICE: conference-mock }
+    environment:
+      HTTP_ADDR: :8082
+      GRPC_ADDR: :8085
+      SERVICE_TLS_CERT_FILE: /run/secrets/tls_cert
+      SERVICE_TLS_KEY_FILE: /run/secrets/tls_key
+    secrets:
+      - source: conference_tls_cert
+        target: tls_cert
+      - source: conference_tls_key
+        target: tls_key
+  kafka:
+    image: &kafka-image apache/kafka:4.4.0
+    environment:
+      CLUSTER_ID: n-KsW-YtQEmxWqg6L9u7tg
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 10s
+      timeout: 8s
+      start_period: 30s
+      retries: 10
+  kafka-init:
+    image: *kafka-image
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/opt/kafka/bin/kafka-topics.sh"]
+    command: ["--bootstrap-server", "kafka:9092", "--create", "--if-not-exists", "--topic", "room-booking.booking-state.v1", "--partitions", "3", "--replication-factor", "1", "--config", "cleanup.policy=delete", "--config", "retention.ms=-1", "--config", "retention.bytes=-1"]
+  mail-topic-init: &mail-topic-init
+    image: *kafka-image
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/opt/kafka/bin/kafka-topics.sh"]
+    command: ["--bootstrap-server", "kafka:9092", "--create", "--if-not-exists", "--topic", "room-booking.availability-matched.v1", "--partitions", "3", "--replication-factor", "1", "--config", "cleanup.policy=delete", "--config", "retention.ms=604800000"]
+  closure-topic-init:
+    <<: *mail-topic-init
+    command: ["--bootstrap-server", "kafka:9092", "--create", "--if-not-exists", "--topic", "room-booking.booking-affected-by-closure.v1", "--partitions", "3", "--replication-factor", "1", "--config", "cleanup.policy=delete", "--config", "retention.ms=604800000"]
+  notifications-db:
+    image: postgres:16.16-alpine
+    env_file: .env.notifications
+    environment:
+      POSTGRES_DB: notifications
+      POSTGRES_USER: mail
+    volumes:
+      - mail_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "mail", "-d", "notifications"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "127.0.0.1:8025:8025"
+  notifications:
+    build:
+      context: .
+      args: { SERVICE: notifications }
+    env_file: .env.notifications
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      SMTP_ADDR: mailpit:1025
+      METRICS_ADDR: :8084
+      SMTP_FROM: rooms@example.test
+      BOOKING_PUBLIC_URL: ${BOOKING_PUBLIC_URL:-http://localhost:8083}
+    ports:
+      - "127.0.0.1:8084:8084"
+    depends_on:
+      notifications-db:
+        condition: service_healthy
+      mail-topic-init:
+        condition: service_completed_successfully
+      closure-topic-init:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+  outbox-relay:
+    build:
+      context: .
+      args: { SERVICE: outbox-relay }
+    environment:
+      DATABASE_URL: postgres://rooms:${POSTGRES_PASSWORD}@db:5432/rooms?sslmode=disable
+      KAFKA_BROKERS: kafka:9092
+      WAITLIST_KAFKA_GROUP: ${WAITLIST_KAFKA_GROUP:-room-booking-waitlist-v1}
+    depends_on:
+      api:
+        condition: service_healthy
+      mail-topic-init:
+        condition: service_completed_successfully
+      closure-topic-init:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.65.19
+    env_file: .env.analytics
+    environment:
+      CLICKHOUSE_DB: analytics
+      CLICKHOUSE_USER: analytics
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --host clickhouse --database \"$$CLICKHOUSE_DB\" --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  analytics:
+    build:
+      context: .
+      args: { SERVICE: analytics }
+    env_file: .env.analytics
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_GROUP: ${KAFKA_GROUP:-room-booking-analytics-v1}
+      CLICKHOUSE_ADDR: clickhouse:9000
+      CLICKHOUSE_DATABASE: analytics
+      CLICKHOUSE_USER: analytics
+      JWT_PUBLIC_KEY_PATH: /public/public.pem
+      HTTP_ADDR: :8081
+      SERVICE_TLS_CERT_FILE: /run/secrets/tls_cert
+      SERVICE_TLS_KEY_FILE: /run/secrets/tls_key
+    secrets:
+      - tls_ca
+      - source: analytics_tls_cert
+        target: tls_cert
+      - source: analytics_tls_key
+        target: tls_key
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - jwt_public:/public:ro
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+      clickhouse:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--cacert", "/run/secrets/tls_ca", "https://127.0.0.1:8081/_info"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  prometheus:
+    image: prom/prometheus:v3.13.7
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./docker/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    secrets: [tls_ca]
+    networks: [default, monitoring]
+    restart: unless-stopped
+  grafana:
+    image: grafana/grafana:13.4.0
+    profiles: [monitoring]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    secrets: [grafana_admin]
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./docker/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/monitoring/grafana/dashboards:/etc/room-booking/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks: [monitoring]
+    depends_on: [prometheus]
+    restart: unless-stopped
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      target: tests
+    env_file: .env.analytics
+    environment:
+      SSL_CERT_FILE: /run/secrets/tls_ca
+      TEST_DATABASE_URL: postgres://rooms:${POSTGRES_PASSWORD}@db:5432/rooms?sslmode=disable
+      TEST_REDIS_ADDR: redis:6379
+      TEST_CLICKHOUSE_ADDR: clickhouse:9000
+      TEST_CLICKHOUSE_DATABASE: analytics_test
+      TEST_CLICKHOUSE_USER: analytics
+    secrets: [tls_ca]
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+volumes:
+  mail_pgdata:
+  pgdata:
+  jwt_keys:
+  jwt_public:
+  kafka_data:
+  clickhouse_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  monitoring:
+
+secrets:
+  tls_ca:
+    file: ./secrets/tls/ca.crt
+  api_tls_cert:
+    file: ./secrets/tls/api/server.crt
+  api_tls_key:
+    file: ./secrets/tls/api/server.key
+  analytics_tls_cert:
+    file: ./secrets/tls/analytics/server.crt
+  analytics_tls_key:
+    file: ./secrets/tls/analytics/server.key
+  conference_tls_cert:
+    file: ./secrets/tls/conference-mock/server.crt
+  conference_tls_key:
+    file: ./secrets/tls/conference-mock/server.key
+  grafana_admin:
+    file: ./secrets/monitoring/grafana-admin

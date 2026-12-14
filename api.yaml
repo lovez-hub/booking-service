@@ -1,0 +1,1590 @@
+openapi: 3.0.3
+info:
+  title: Room Booking Service (Test Task)
+  description: Сервис бронирования переговорок
+  version: "1.6.0"
+
+servers:
+  - url: https://localhost:8080
+    description: Local Compose stack
+  - url: http://localhost:8080
+    description: Standalone server with TLS unconfigured
+
+tags:
+  - name: Auth
+  - name: Rooms
+  - name: Schedules
+  - name: Slots
+  - name: Bookings
+  - name: Subscriptions
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    MinCapacity:
+      in: query
+      name: minCapacity
+      description: Минимальная вместимость. При заданном значении комнаты с неизвестной вместимостью исключаются.
+      schema: { type: integer, minimum: 1 }
+    BuildingFilter:
+      in: query
+      name: building
+      description: Точное совпадение названия здания без учёта регистра.
+      schema: { $ref: '#/components/schemas/Building' }
+    EquipmentFilter:
+      in: query
+      name: equipment
+      description: Требуются все перечисленные предметы. Передайте отдельный параметр equipment для каждого.
+      style: form
+      explode: true
+      schema: { $ref: '#/components/schemas/Equipment' }
+    RoomIdPath:
+      name: roomId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Идентификатор переговорки
+    ClosureIdPath:
+      name: closureId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    BookingIdPath:
+      name: bookingId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Идентификатор брони
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - INVALID_REQUEST
+                - UNAUTHORIZED
+                - NOT_FOUND
+                - ROOM_NOT_FOUND
+                - SLOT_NOT_FOUND
+                - SLOT_ALREADY_BOOKED
+                - IDEMPOTENCY_CONFLICT
+                - BOOKING_NOT_FOUND
+                - BOOKING_CHANGED
+                - ROOM_CLOSED
+                - CLOSURE_CONFLICT
+                - CLOSURE_NOT_FOUND
+                - BOOKING_INACTIVE
+                - CHECK_IN_UNAVAILABLE
+                - FORBIDDEN
+                - SCHEDULE_EXISTS
+                - SCHEDULE_NOT_FOUND
+                - SCHEDULE_CONFLICT
+                - INTERNAL_ERROR
+            message:
+              type: string
+      example:
+        error:
+          code: INVALID_REQUEST
+          message: invalid request
+
+    InternalErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: INTERNAL_ERROR
+            message:
+              type: string
+      example:
+        error:
+          code: INTERNAL_ERROR
+          message: internal server error
+
+    Token:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: JWT для заголовка Authorization Bearer
+
+    User:
+      type: object
+      required: [id, email, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [admin, user]
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    Building:
+      type: string
+      minLength: 1
+      description: После удаления пробелов по краям название должно занимать от 1 до 128 байт UTF-8.
+      example: Север
+    Equipment:
+      type: array
+      maxItems: 12
+      items: { type: string, minLength: 1 }
+      description: Каждый тег занимает от 1 до 48 байт UTF-8. Теги сравниваются без учёта регистра и порядка, повторы объединяются.
+      example: [экран, камера]
+    Room:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        capacity:
+          type: integer
+          nullable: true
+        building: { $ref: '#/components/schemas/Building' }
+        equipment: { $ref: '#/components/schemas/Equipment' }
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    Schedule:
+      type: object
+      required: [roomId, daysOfWeek, startTime, endTime]
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        daysOfWeek:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+          description: "1=Пн .. 7=Вс, дни доступности. Каждое значение должно быть в диапазоне 1–7."
+        startTime:
+          type: string
+          pattern: "^([01]?[0-9]|2[0-3]):[0-5][0-9]$"
+          description: Время начала (HH:MM) в рамках дня. Интерпретируется как UTC.
+        endTime:
+          type: string
+          pattern: "^([01]?[0-9]|2[0-3]):[0-5][0-9]$"
+          description: Время окончания (HH:MM) в рамках дня. Интерпретируется как UTC.
+
+    ScheduleResponse:
+      type: object
+      required: [schedule]
+      properties:
+        schedule: { $ref: '#/components/schemas/Schedule' }
+
+    Slot:
+      type: object
+      required: [id, roomId, start, end]
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        start:
+          type: string
+          format: date-time
+          description: Время начала слота в UTC (ISO 8601, например 2024-06-10T09:00:00Z)
+        end:
+          type: string
+          format: date-time
+          description: Время окончания слота в UTC (ISO 8601, например 2024-06-10T09:30:00Z)
+
+    Booking:
+      type: object
+      required: [id, slotId, userId, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slotId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [active, cancelled]
+        conferenceLink:
+          type: string
+          format: uri
+          nullable: true
+          description: Ссылка появляется после подтверждения провайдера и доступна у активной брони.
+        checkedInAt:
+          type: string
+          format: date-time
+          description: Время первой отметки владельца по часам PostgreSQL.
+        seriesId:
+          type: string
+          format: uuid
+          description: Серия, в которой создана эта бронь.
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    BookingDetails:
+      allOf:
+        - $ref: '#/components/schemas/Booking'
+        - type: object
+          required: [roomId, roomName, start, end, conferenceRequested]
+          properties:
+            roomId: { type: string, format: uuid }
+            roomName: { type: string }
+            start: { type: string, format: date-time }
+            end: { type: string, format: date-time }
+            conferenceRequested: { type: boolean }
+
+    PersonalBookingDetails:
+      allOf:
+        - $ref: '#/components/schemas/BookingDetails'
+        - type: object
+          required: [closures]
+          properties:
+            closures:
+              type: array
+              description: Действующие и предстоящие закрытия, пересекающие текущую активную бронь. После отмены брони массив пуст.
+              items:
+                allOf:
+                  - $ref: '#/components/schemas/ClosureInterval'
+                  - type: object
+                    required: [id]
+                    properties:
+                      id: { type: string, format: uuid }
+            alternativesUrl:
+              type: string
+              description: Для затронутой будущей встречи — путь поиска свободного слота на то же время с учётом вместимости, корпуса и оборудования исходной комнаты.
+
+    ClosureInterval:
+      type: object
+      required: [start, end, reason]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        reason: { type: string, minLength: 1, description: До 500 байт UTF-8. }
+      description: Начало включено, конец исключён. Точность до микросекунды. Конец должен быть в будущем.
+    Closure:
+      allOf:
+        - $ref: '#/components/schemas/ClosureInterval'
+        - type: object
+          required: [id, roomId]
+          properties:
+            id: { type: string, format: uuid }
+            roomId: { type: string, format: uuid }
+
+    WeeklySeries:
+      type: object
+      required: [roomId, start, until]
+      properties:
+        roomId: { type: string, format: uuid }
+        start:
+          type: string
+          format: date-time
+          description: Начало первой получасовой встречи с точностью до минуты. Повтор каждые семь дней в то же время UTC.
+        until:
+          type: string
+          format: date
+          description: Последний календарный день включительно по UTC. Максимум 26 еженедельных встреч.
+
+    SeriesCancellationSelection:
+      type: object
+      required: [bookingIds]
+      properties:
+        bookingIds:
+          type: array
+          minItems: 1
+          maxItems: 26
+          uniqueItems: true
+          items: { type: string, format: uuid }
+
+    SeriesOccurrence:
+      type: object
+      required: [start, status]
+      properties:
+        start: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [available, occupied, unscheduled, closed, past, booked]
+        slotId: { type: string, format: uuid }
+        bookingId: { type: string, format: uuid, description: Возвращается для созданной брони со статусом booked. }
+
+    Subscription:
+      type: object
+      required: [id, start, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        start: { type: string, format: date-time }
+        minCapacity: { type: integer, minimum: 1 }
+        building: { $ref: '#/components/schemas/Building' }
+        equipment: { $ref: '#/components/schemas/Equipment' }
+        createdAt: { type: string, format: date-time }
+        notifiedAt: { type: string, format: date-time }
+
+    Pagination:
+      type: object
+      required: [page, pageSize, total]
+      properties:
+        page:
+          type: integer
+          description: Текущая страница (начиная с 1)
+        pageSize:
+          type: integer
+          description: Размер страницы
+        total:
+          type: integer
+          description: Общее количество записей
+
+paths:
+  /_info:
+    get:
+      summary: Проверить доступность HTTP API
+      responses:
+        '200': { description: API принимает запросы. Тело ответа пустое. }
+
+  /bookings/{bookingId}/cancel-following:
+    parameters:
+      - $ref: '#/components/parameters/BookingIdPath'
+    get:
+      tags: [Bookings]
+      summary: Посмотреть, какие встречи серии будут отменены
+      description: Для владельца будущей активной встречи. Возвращает её и активные встречи той же серии, начинающиеся в то же время или позже. Учитывается текущее время начала после переносов.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Набор броней для подтверждения
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SeriesCancellationSelection' }
+        '400': { description: Некорректный UUID или бронь вне серии }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется владелец с ролью user }
+        '404': { description: Бронь отсутствует }
+        '409': { description: SERIES_CHANGED — выбранная встреча уже началась или отменена }
+    post:
+      tags: [Bookings]
+      summary: Отменить подтверждённые встречи серии
+      description: Передайте bookingIds из предпросмотра, включая bookingId из URL. Сервис сверяет состав встреч и отменяет их в одной транзакции. При изменении набора запросите новый предпросмотр.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SeriesCancellationSelection' }
+      responses:
+        '200':
+          description: Число встреч, отменённых этим запросом. При повторе после успешной отмены возвращается 0.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cancelledCount]
+                properties:
+                  cancelledCount: { type: integer, minimum: 0, maximum: 26 }
+        '400': { description: "Некорректный bookingId, бронь вне серии или некорректный список идентификаторов" }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется владелец с ролью user }
+        '404': { description: Бронь отсутствует }
+        '409':
+          description: SERIES_CHANGED — состав встреч изменился или отмена больше недоступна
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /bookings/{bookingId}/check-in:
+    post:
+      tags: [Bookings]
+      summary: Отметить присутствие на своей встрече
+      description: Первая отметка доступна с начала слота до его окончания. Повтор для активной брони возвращает исходное время отметки, в том числе после встречи.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+      responses:
+        '200':
+          description: Активная бронь с отметкой
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [booking]
+                properties:
+                  booking: { $ref: '#/components/schemas/Booking' }
+        '400': { description: Некорректный bookingId }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется владелец с ролью user }
+        '404': { description: Бронь отсутствует }
+        '409':
+          description: CHECK_IN_UNAVAILABLE для отменённой брони или первой отметки вне времени встречи.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500': { description: Внутренняя ошибка сервера }
+
+  /booking-series/preview:
+    post:
+      tags: [Bookings]
+      summary: Проверить даты еженедельной встречи
+      description: Первая встреча должна быть в будущем. Для каждой даты возвращается актуальная доступность. Предпросмотр не резервирует слоты.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WeeklySeries' }
+      responses:
+        '200':
+          description: Даты серии по возрастанию времени
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [occurrences]
+                properties:
+                  occurrences:
+                    type: array
+                    items: { $ref: '#/components/schemas/SeriesOccurrence' }
+        '400': { description: Некорректные даты или параметры серии }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль user }
+        '404': { description: Комната отсутствует }
+        '500': { description: Внутренняя ошибка сервера }
+
+  /booking-series/confirm:
+    post:
+      tags: [Bookings]
+      summary: Забронировать выбранные даты еженедельной встречи
+      description: Сервис повторно проверяет выбранные даты и бронирует доступные. Для остальных возвращается причина. Повтор с тем же ключом и набором дат возвращает сохранённый результат.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string, pattern: '^[a-zA-Z0-9._:-]{1,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/WeeklySeries'
+                - type: object
+                  required: [selectedStarts]
+                  properties:
+                    selectedStarts:
+                      type: array
+                      minItems: 1
+                      maxItems: 26
+                      uniqueItems: true
+                      items: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Сохранённый результат для выбранных дат
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [series]
+                properties:
+                  series:
+                    type: object
+                    required: [id, occurrences]
+                    properties:
+                      id: { type: string, format: uuid }
+                      occurrences:
+                        type: array
+                        items: { $ref: '#/components/schemas/SeriesOccurrence' }
+        '400': { description: Некорректные параметры или отсутствует ключ запроса }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль user }
+        '404': { description: Комната отсутствует }
+        '409':
+          description: IDEMPOTENCY_CONFLICT при повторном использовании ключа с другими параметрами
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500': { description: Внутренняя ошибка сервера }
+
+  # ──────────────────────────────────────────────────────────────
+  # Auth
+  # ──────────────────────────────────────────────────────────────
+
+  /register:
+    post:
+      tags: [Auth]
+      summary: Регистрация пользователя
+      description: >
+        Создаёт нового пользователя и возвращает его данные.
+        Email приводится к нижнему регистру. В учебной конфигурации обе роли доступны при регистрации.
+        В режиме restricted можно зарегистрировать только сотрудника (user).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, role]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+                  writeOnly: true
+                  minLength: 1
+                  description: До 72 байт UTF-8.
+                role:
+                  type: string
+                  enum: [admin, user]
+      responses:
+        '201':
+          description: Пользователь создан
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+        '400':
+          description: Неверный запрос или email уже занят
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: В режиме restricted создание администратора через HTTP отключено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  /login:
+    post:
+      tags: [Auth]
+      summary: Вход по email и паролю
+      description: >
+        Авторизует пользователя по email и паролю, возвращает JWT.
+        Токен содержит идентификатор зарегистрированного пользователя и его роль.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Успешная авторизация
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        '401':
+          description: Неверные учётные данные
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  /dummyLogin:
+    post:
+      tags: [Auth]
+      summary: Получить тестовый JWT по роли в учебном режиме
+      description: >
+        Выдаёт тестовый JWT для указанной роли (admin / user).
+        Для каждой роли возвращается **фиксированный UUID** пользователя:
+        один и тот же UUID для всех запросов с ролью admin и один и тот же UUID для роли user.
+        Это обеспечивает стабильность при тестировании сценариев, требующих проверки владельца брони.
+        JWT должен содержать как минимум `user_id` (UUID) и `role`.
+        Обязательная операция учебного контракта доступна без авторизации в режиме demo.
+        В режиме restricted маршрут отключён.
+        Принимает только допустимые значения роли: `admin` или `user`; иные значения — 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  type: string
+                  enum: [admin, user]
+      responses:
+        '200':
+          description: Тестовый токен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        '400':
+          description: Неверный запрос (недопустимое значение роли)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: В режиме restricted маршрут отключён
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  # ──────────────────────────────────────────────────────────────
+  # Rooms
+  # ──────────────────────────────────────────────────────────────
+
+  /rooms/list:
+    get:
+      tags: [Rooms]
+      summary: Список переговорок (admin и user)
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/MinCapacity'
+        - $ref: '#/components/parameters/BuildingFilter'
+        - $ref: '#/components/parameters/EquipmentFilter'
+      responses:
+        '200':
+          description: Список переговорок
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rooms:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Room'
+        '400': { description: Некорректный фильтр }
+        '401':
+          description: Не авторизован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  /rooms/search:
+    get:
+      tags: [Rooms]
+      summary: Найти свободные переговорки на выбранные полчаса
+      description: Возвращает комнату и стабильный слот с точным временем начала. Результат отсортирован по вместимости, названию и идентификатору комнаты. Доступно обеим ролям.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: query
+          name: start
+          required: true
+          description: Будущий момент с часовым поясом по RFC 3339, например 2030-07-01T11:00:00Z.
+          schema: { type: string, format: date-time }
+        - $ref: '#/components/parameters/MinCapacity'
+        - $ref: '#/components/parameters/BuildingFilter'
+        - $ref: '#/components/parameters/EquipmentFilter'
+      responses:
+        '200':
+          description: Подходящие переговорки и слоты. Пустой список означает отсутствие совпадений.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [matches]
+                properties:
+                  matches:
+                    type: array
+                    items:
+                      type: object
+                      required: [room, slot]
+                      properties:
+                        room: { $ref: '#/components/schemas/Room' }
+                        slot: { $ref: '#/components/schemas/Slot' }
+        '400':
+          description: Некорректное время или критерии комнаты
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Требуется действительный токен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  /rooms/create:
+    post:
+      tags: [Rooms]
+      summary: Создать переговорку (только admin)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                  nullable: true
+                capacity:
+                  type: integer
+                  nullable: true
+                building: { $ref: '#/components/schemas/Building' }
+                equipment: { $ref: '#/components/schemas/Equipment' }
+      responses:
+        '201':
+          description: Переговорка создана
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  room:
+                    $ref: '#/components/schemas/Room'
+        '400':
+          description: Неверный запрос
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Не авторизован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Доступ запрещён (требуется роль admin)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  # ──────────────────────────────────────────────────────────────
+  # Schedules
+  # ──────────────────────────────────────────────────────────────
+
+  /rooms/{roomId}/schedule/create:
+    post:
+      tags: [Schedules]
+      summary: Создать первое расписание переговорной с получасовыми слотами
+      description: >
+        Доступно только роли admin.
+        Расписание можно создать только один раз для каждой переговорки.
+        Поле `daysOfWeek` должно содержать значения от 1 до 7 (1=Пн, 7=Вс).
+        При передаче значений вне этого диапазона возвращается 400.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RoomIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Schedule'
+      responses:
+        '201':
+          description: Расписание сохранено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  schedule:
+                    $ref: '#/components/schemas/Schedule'
+        '400':
+          description: Неверный запрос (в т.ч. недопустимые значения daysOfWeek)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Не авторизован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Доступ запрещён (требуется роль admin)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: Переговорка не найдена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Расписание уже существует (SCHEDULE_EXISTS) или график исключает действующую бронь (SCHEDULE_CONFLICT).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error:
+                  code: SCHEDULE_EXISTS
+                  message: schedule already exists
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  /rooms/{roomId}/schedule:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+    get:
+      tags: [Schedules]
+      summary: Получить действующее недельное расписание переговорной
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Дни и часы работы в UTC
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScheduleResponse' }
+        '400': { description: Некорректный UUID комнаты }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль admin }
+        '404':
+          description: ROOM_NOT_FOUND для неизвестной комнаты или SCHEDULE_NOT_FOUND для комнаты без расписания
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    put:
+      tags: [Schedules]
+      summary: Изменить недельное расписание переговорной
+      description: >
+        Полностью заменяет дни и часы существующего расписания. Каждая текущая и будущая активная бронь
+        должна по-прежнему совпадать с полным получасовым слотом нового расписания.
+        При конфликте операция отклоняется целиком. Повтор с теми же значениями сохраняет тот же график.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Schedule' }
+      responses:
+        '200':
+          description: Действующее расписание после сохранения
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScheduleResponse' }
+        '400': { description: Некорректный идентификатор или параметры расписания }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль admin }
+        '404':
+          description: Переговорная или её расписание отсутствует
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: SCHEDULE_CONFLICT — действующая встреча оказывается вне сетки нового расписания
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  # ──────────────────────────────────────────────────────────────
+  # Slots
+  # ──────────────────────────────────────────────────────────────
+
+  /rooms/{roomId}/slots/list:
+    get:
+      tags: [Slots]
+      summary: Список доступных для бронирования слотов по переговорке и дате (admin и user). Наиболее нагруженный эндпоинт.
+      description: >
+        Возвращает слоты, не занятые активной бронью, для указанной переговорки на указанную дату.
+        Все даты и время передаются и возвращаются в UTC.
+        Параметр `date` является обязательным; при его отсутствии возвращается 400.
+        Если у переговорки нет расписания — возвращается пустой список (переговорка считается всегда недоступной).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RoomIdPath'
+        - name: date
+          in: query
+          required: true
+          description: "Дата в формате ISO 8601 (например: 2024-06-10). Обязательный параметр; при отсутствии — 400."
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Список доступных слотов (не занятых активной бронью). Пустой список, если у переговорки нет расписания или на эту дату нет слотов.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  slots:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Slot'
+        '400':
+          description: Неверный запрос (отсутствует или некорректен параметр date)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Не авторизован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: Переговорка не найдена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  # ──────────────────────────────────────────────────────────────
+  # Bookings
+  # ──────────────────────────────────────────────────────────────
+
+  /bookings/create:
+    post:
+      tags: [Bookings]
+      summary: Создать бронь на слот (только user). Опционально — запросить ссылку на конференцию.
+      description: >
+        Доступно только роли user. Администратор не может создавать брони (403).
+        `userId` берётся из JWT-токена, а не из тела запроса.
+        Если временной слот находится в прошлом (start < now), возвращается 400 (INVALID_REQUEST).
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          description: >-
+            Ключ успешного запроса в пределах пользователя. Повтор с тем же слотом и выбором
+            конференции возвращает исходный ответ 201, в том числе после отмены. Другие параметры
+            с тем же ключом возвращают 409 IDEMPOTENCY_CONFLICT. Неуспешная попытка ключ не занимает.
+          schema: { type: string, pattern: '^[a-zA-Z0-9._:-]{1,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slotId]
+              properties:
+                slotId:
+                  type: string
+                  format: uuid
+                createConferenceLink:
+                  type: boolean
+                  default: false
+                  description: Заказать ссылку асинхронно. Актуальная ссылка доступна в списках броней.
+      responses:
+        '201':
+          description: Бронь создана
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  booking:
+                    $ref: '#/components/schemas/Booking'
+        '400':
+          description: Неверный запрос
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Не авторизован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Доступ запрещён (бронирование доступно только роли user)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: Слот не найден
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Слот уже занят, комната закрыта на ремонт или ключ использован с другими параметрами
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error:
+                  code: SLOT_ALREADY_BOOKED
+                  message: slot is already booked
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  /bookings/list:
+    get:
+      tags: [Bookings]
+      summary: Список всех броней с пагинацией (только admin)
+      description: >
+        Доступно только роли admin.
+        Поддерживает пагинацию через параметры `page` и `pageSize`.
+        Оба параметра опциональны; значения по умолчанию: `page=1`, `pageSize=20`.
+        Максимальное значение `pageSize` — 100.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: page
+          in: query
+          description: Номер страницы (начиная с 1). По умолчанию 1.
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: pageSize
+          in: query
+          description: Количество записей на странице. По умолчанию 20, максимум 100.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Список всех броней
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bookings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BookingDetails'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '400':
+          description: Неверный запрос (некорректные параметры пагинации)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Не авторизован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Доступ запрещён (только admin)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  /bookings/my:
+    get:
+      tags: [Bookings]
+      summary: Список броней текущего пользователя (только user)
+      description: >
+        Доступно только роли user.
+        Возвращает брони пользователя, чей `user_id` содержится в JWT-токене.
+        По умолчанию возвращаются только брони на будущие слоты (start >= now); брони на уже прошедшие слоты в ответ не включаются.
+        Для каждой брони возвращает актуальные закрытия её комнаты. После переноса учитывается новое место и время.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: includeOngoing
+          in: query
+          schema: { type: boolean, default: false }
+          description: При true включает также встречи, которые уже начались и ещё не закончились.
+      responses:
+        '200':
+          description: Список броней текущего пользователя
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bookings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PersonalBookingDetails'
+        '400':
+          description: Некорректное значение includeOngoing
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '401':
+          description: Не авторизован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Доступ запрещён (только user)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  /bookings/{bookingId}/cancel:
+    post:
+      tags: [Bookings]
+      summary: Отменить бронь (только своя бронь, только user)
+      description: >
+        Доступно только роли user. Пользователь может отменить только свою бронь.
+        Операция **идемпотентна**: повторный вызов на уже отменённой брони не является ошибкой
+        и возвращает 200 с актуальным состоянием брони (status: cancelled).
+        При попытке отменить чужую бронь — 403.
+        При отсутствии брони с указанным ID — 404.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+      responses:
+        '200':
+          description: Бронь отменена (или уже была отменена ранее)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  booking:
+                    $ref: '#/components/schemas/Booking'
+        '401':
+          description: Не авторизован
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: Не своя бронь или роль не user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error:
+                  code: FORBIDDEN
+                  message: cannot cancel another user's booking
+        '404':
+          description: Бронь не найдена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InternalErrorResponse' }
+
+  /bookings/{bookingId}/reschedule:
+    post:
+      tags: [Bookings]
+      summary: Перенести собственную будущую бронь
+      description: >-
+        Обе комнаты обновляются в одной транзакции. Бронь и ссылка на конференцию сохраняют свои идентификаторы.
+        Если бронь уже в slotId, повтор возвращает её текущее состояние. Если указанная исходная позиция устарела,
+        вернётся BOOKING_CHANGED. При занятом целевом слоте исходное место сохраняется.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/BookingIdPath'
+        - $ref: '#/components/parameters/MinCapacity'
+        - $ref: '#/components/parameters/BuildingFilter'
+        - $ref: '#/components/parameters/EquipmentFilter'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fromSlotId, slotId]
+              properties:
+                fromSlotId: { type: string, format: uuid, description: Текущий слот из состояния брони у клиента }
+                slotId: { type: string, format: uuid, description: Новый слот }
+      responses:
+        '200':
+          description: Текущее состояние перенесённой брони
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [booking]
+                properties:
+                  booking: { $ref: '#/components/schemas/Booking' }
+        '400': { description: Ошибка формата или один из интервалов уже начался }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Доступно только владельцу с ролью user }
+        '404': { description: Бронь или целевой слот отсутствуют }
+        '409':
+          description: SLOT_ALREADY_BOOKED, ROOM_CLOSED, BOOKING_INACTIVE или BOOKING_CHANGED
+          headers:
+            Link:
+              description: Поиск ближайших свободных слотов в течение двух часов от выбранного времени при SLOT_ALREADY_BOOKED. Если в запросе переноса были критерии комнаты, ссылка их сохранит.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '500': { description: Внутренняя ошибка сервера }
+  /rooms/alternatives:
+    get:
+      tags: [Rooms]
+      summary: Ближайшие свободные переговорки в заданном интервале
+      description: >-
+        Учитывается начало получасового слота. Левый край окна включён, правый исключён.
+        Обе границы в будущем, длительность окна до семи суток. Порядок по времени, вместимости,
+        названию, UUID комнаты. Все варианты бронируются обычным slotId.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: query
+          name: start
+          required: true
+          schema: { type: string, format: date-time }
+        - in: query
+          name: end
+          required: true
+          schema: { type: string, format: date-time }
+        - $ref: '#/components/parameters/MinCapacity'
+        - $ref: '#/components/parameters/BuildingFilter'
+        - $ref: '#/components/parameters/EquipmentFilter'
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 10, default: 3 }
+      responses:
+        '200':
+          description: Подходящие слоты, по умолчанию до трёх
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [matches]
+                properties:
+                  matches:
+                    type: array
+                    items:
+                      type: object
+                      required: [room, slot]
+                      properties:
+                        room: { $ref: '#/components/schemas/Room' }
+                        slot: { $ref: '#/components/schemas/Slot' }
+        '400': { description: Ошибка параметров или недопустимое окно поиска }
+        '401': { description: Требуется действительный токен }
+        '500': { description: Внутренняя ошибка сервера }
+
+  /subscriptions:
+    post:
+      tags: [Subscriptions]
+      summary: Подписаться на свободную переговорку к указанному времени
+      description: >-
+        Для роли user. Если подходящий слот уже свободен, уведомление доступно сразу.
+        Иначе сервис проверяет доступность после отмен и переносов. Каждая подписка
+        выдаёт одно уведомление. Повтор с тем же временем, вместимостью, зданием и набором оснащения возвращает
+        существующую подписку пользователя, пока он её не удалит.
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [start]
+              properties:
+                start: { type: string, format: date-time, description: Будущее начало на границе минуты с часовым поясом по RFC 3339. }
+                minCapacity: { type: integer, minimum: 1 }
+                building: { $ref: '#/components/schemas/Building' }
+                equipment: { $ref: '#/components/schemas/Equipment' }
+      responses:
+        '201':
+          description: Подписка зарегистрирована
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subscription]
+                properties:
+                  subscription: { $ref: '#/components/schemas/Subscription' }
+        '400': { description: Прошедшее или некорректное время либо критерии комнаты }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль user }
+    get:
+      tags: [Subscriptions]
+      summary: Получить свои подписки, включая сработавшие
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Список подписок пользователя, кроме удалённых
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subscriptions]
+                properties:
+                  subscriptions:
+                    type: array
+                    items: { $ref: '#/components/schemas/Subscription' }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль user }
+  /subscriptions/{subscriptionId}:
+    delete:
+      tags: [Subscriptions]
+      summary: Отписаться от уведомления
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: subscriptionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Подписка удалена либо отсутствует у пользователя. Ранее полученные уведомления доступны в истории. }
+        '400': { description: Некорректный UUID }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль user }
+  /notifications:
+    get:
+      tags: [Subscriptions]
+      summary: Получить свои уведомления о свободных слотах
+      description: Сначала возвращаются последние уведомления. Слот можно забронировать обычным запросом с slotId, если он ещё свободен.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: История уведомлений пользователя
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notifications]
+                properties:
+                  notifications:
+                    type: array
+                    items:
+                      type: object
+                      required: [subscriptionId, slotId, roomId, start, createdAt]
+                      properties:
+                        subscriptionId: { type: string, format: uuid }
+                        slotId: { type: string, format: uuid }
+                        roomId: { type: string, format: uuid }
+                        start: { type: string, format: date-time }
+                        createdAt: { type: string, format: date-time }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль user }
+
+  /bookings/my/calendar.ics:
+    get:
+      tags: [Bookings]
+      summary: Скачать личный календарь
+      description: Снимок собственных текущих и будущих встреч, включая отменённые. При переносе UID сохраняется.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Файл iCalendar в UTF-8
+          content:
+            text/calendar:
+              schema: { type: string }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль user }
+
+  /slots/{slotId}/book:
+    parameters:
+      - name: slotId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Bookings]
+      summary: Открыть форму бронирования по ссылке из письма
+      responses:
+        '200':
+          description: Форма входа и явного подтверждения
+          content:
+            text/html:
+              schema: { type: string }
+        '400': { description: Некорректный UUID слота }
+    post:
+      tags: [Bookings]
+      summary: Войти и забронировать слот из формы
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [email, password, requestKey]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+                requestKey: { type: string, format: uuid, description: Ключ получен при открытии формы. }
+      responses:
+        '201':
+          description: Страница с UUID брони
+          content:
+            text/html:
+              schema: { type: string }
+        '400': { description: Некорректная форма или встреча уже началась }
+        '401': { description: Ошибка авторизации }
+        '403': { description: Требуется роль user }
+        '404': { description: Слот отсутствует }
+        '409': { description: Слот занят или закрыт на ремонт либо ключ использован с другими параметрами }
+
+  /rooms/{roomId}/closures:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+    post:
+      tags: [Rooms]
+      summary: Закрыть переговорную на интервал
+      description: >
+        Доступно администратору. Активные встречи сохраняются. Для каждой затронутой будущей или идущей брони
+        зарегистрированного владельца создание закрытия ставит одно письмо в очередь. Повтор того же закрытия не добавляет писем.
+        Для гарантированного повтора исходного ответа после снятия ограничения передайте Idempotency-Key.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Ключ запроса администратора. Повтор возвращает исходную запись даже после открытия комнаты или окончания ремонта.
+          schema: { type: string, pattern: '^[a-zA-Z0-9._:-]{1,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClosureInterval' }
+      responses:
+        '201':
+          description: Комната закрыта на указанный период
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [closure]
+                properties:
+                  closure: { $ref: '#/components/schemas/Closure' }
+        '400': { description: Некорректный интервал или причина }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль admin }
+        '404': { description: Комната отсутствует }
+        '409': { description: Другая причина для существующего интервала или повтор ключа с другими параметрами }
+    get:
+      tags: [Rooms]
+      summary: Перечислить текущие и будущие закрытия
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Список по времени начала
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [closures]
+                properties:
+                  closures:
+                    type: array
+                    items: { $ref: '#/components/schemas/Closure' }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль admin }
+        '404': { description: Комната отсутствует }
+
+  /rooms/{roomId}/closures/{closureId}:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+      - $ref: '#/components/parameters/ClosureIdPath'
+    delete:
+      tags: [Rooms]
+      summary: Снять одно закрытие и перепроверить ожидающие подписки
+      security: [{ BearerAuth: [] }]
+      responses:
+        '204': { description: Закрытие снято или уже отсутствует у комнаты }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль admin }
+        '404': { description: Комната отсутствует }
+
+  /rooms/{roomId}/closures/{closureId}/bookings:
+    parameters:
+      - $ref: '#/components/parameters/RoomIdPath'
+      - $ref: '#/components/parameters/ClosureIdPath'
+    get:
+      tags: [Rooms]
+      summary: Посмотреть активные встречи в закрытый период и подобрать замену
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Затронутые встречи. Для будущих встреч возвращается ссылка на поиск других комнат в то же время с прежними параметрами.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bookings]
+                properties:
+                  bookings:
+                    type: array
+                    items:
+                      type: object
+                      required: [bookingId, slotId, userId, start, end]
+                      properties:
+                        bookingId: { type: string, format: uuid }
+                        slotId: { type: string, format: uuid }
+                        userId: { type: string, format: uuid }
+                        start: { type: string, format: date-time }
+                        end: { type: string, format: date-time }
+                        alternativesUrl: { type: string }
+        '401': { description: Требуется действительный токен }
+        '403': { description: Требуется роль admin }
+        '404': { description: Закрытие отсутствует у указанной комнаты }

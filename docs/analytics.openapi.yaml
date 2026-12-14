@@ -1,0 +1,55 @@
+openapi: 3.0.3
+info:
+  title: Room Booking Analytics
+  version: 1.1.0
+servers:
+  - url: https://localhost:8081
+    description: Local Compose stack
+  - url: http://localhost:8081
+    description: Standalone server with TLS unconfigured
+paths:
+  /analytics/rooms/daily:
+    get:
+      summary: Последнее известное состояние броней по комнатам за дату слота в UTC
+      description: Доступно администратору. Отчёт обновляется асинхронно и содержит комнаты с бронями на указанную дату.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: date
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Отчёт за выбранную дату
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, rooms]
+                properties:
+                  date: { type: string, format: date }
+                  rooms:
+                    type: array
+                    items:
+                      type: object
+                      required: [roomId, bookings, active, cancelled, checkedIn, unconfirmed]
+                      properties:
+                        roomId: { type: string, format: uuid }
+                        bookings: { type: integer, minimum: 0 }
+                        active: { type: integer, minimum: 0 }
+                        cancelled: { type: integer, minimum: 0 }
+                        checkedIn:
+                          type: integer
+                          minimum: 0
+                          description: Активные брони с отметкой присутствия.
+                        unconfirmed:
+                          type: integer
+                          minimum: 0
+                          description: Начавшиеся активные брони без отметки присутствия. Для исторических строк без времени начала счётчик обновляется после окончания дня UTC.
+        '400': { description: Требуется корректная календарная дата }
+        '401': { description: Требуется действительный RS256 JWT }
+        '403': { description: Требуется роль admin }
+        '503': { description: ClickHouse временно недоступен }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
