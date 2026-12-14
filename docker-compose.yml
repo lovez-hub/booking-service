@@ -253,7 +253,7 @@ services:
       timeout: 3s
       retries: 20
   prometheus:
-    image: prom/prometheus:v3.13.7
+    image: prom/prometheus:v3.17.0
     profiles: [monitoring]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
