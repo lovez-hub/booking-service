@@ -7,7 +7,7 @@ services:
       - jwt_keys:/keys
       - jwt_public:/public
   redis:
-    image: redis:7.4.12-alpine
+    image: redis:8.12.2-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
