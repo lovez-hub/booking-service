@@ -65,33 +65,24 @@ func (s *Store) availableMatches(ctx context.Context, first, last time.Time, fil
 	// A schedule edit can add intervals within a previously materialized day.
 	day := first.UTC().Truncate(24 * time.Hour)
 	days := int(last.UTC().Truncate(24*time.Hour).Sub(day)/(24*time.Hour)) + 1
-	var missing bool
-	err := s.pool.QueryRow(ctx, "SELECT EXISTS("+missingSlotsSQL+")", nil, day, days).Scan(&missing)
-	if err != nil {
-		return nil, err
-	}
-	if missing {
-		if _, err := s.pool.Exec(ctx, generateSlotsSQL, nil, day, days); err != nil {
-			return nil, err
-		}
-	}
-	// A separate statement sees slots committed by a concurrent generator.
-	rows, err := s.pool.Query(ctx, `
+	return readAvailable(ctx, s, nil, day, days, func(tx pgx.Tx) ([]domain.RoomMatch, error) {
+		rows, err := tx.Query(ctx, `
 		SELECT r.id, r.name, r.description, r.capacity, r.building, r.equipment, r.created_at, s.id, s.starts_at, s.ends_at
 		FROM rooms r JOIN scheduled_slots s ON s.room_id = r.id
 		WHERE `+roomMatchesFilter+` AND s.starts_at BETWEEN $4 AND $5 AND s.starts_at >= statement_timestamp()
 		  AND NOT room_slot_closed(s.room_id, s.starts_at, s.ends_at)
 		  AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.slot_id = s.id AND b.status = 'active')
 		ORDER BY s.starts_at, r.capacity NULLS LAST, r.name, r.id LIMIT $6`,
-		filter.MinCapacity, filter.Building, filter.Equipment, first, last, limit)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.RoomMatch, error) {
-		var m domain.RoomMatch
-		err := row.Scan(&m.Room.ID, &m.Room.Name, &m.Room.Description, &m.Room.Capacity, &m.Room.Building, &m.Room.Equipment, &m.Room.CreatedAt,
-			&m.Slot.ID, &m.Slot.Start, &m.Slot.End)
-		m.Slot.RoomID = m.Room.ID
-		return m, err
+			filter.MinCapacity, filter.Building, filter.Equipment, first, last, limit)
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.RoomMatch, error) {
+			var m domain.RoomMatch
+			err := row.Scan(&m.Room.ID, &m.Room.Name, &m.Room.Description, &m.Room.Capacity, &m.Room.Building, &m.Room.Equipment, &m.Room.CreatedAt,
+				&m.Slot.ID, &m.Slot.Start, &m.Slot.End)
+			m.Slot.RoomID = m.Room.ID
+			return m, err
+		})
 	})
 }

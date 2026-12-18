@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"room-booking/services/booking/internal/domain"
 )
@@ -49,34 +50,58 @@ func (s *Store) SlotsVersion(ctx context.Context, roomID string) (int64, error) 
 	return version, err
 }
 
-func (s *Store) Slots(ctx context.Context, roomID string, date time.Time) ([]domain.Slot, error) {
-	day := date.UTC().Truncate(24 * time.Hour)
-	var exists, missing bool
-	err := s.pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM rooms WHERE id=$1), EXISTS("+missingSlotsSQL+")",
-		roomID, day, 1).Scan(&exists, &missing)
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		return nil, domain.ErrRoomNotFound
-	}
-	if missing {
-		if _, err := s.pool.Exec(ctx, generateSlotsSQL, roomID, day, 1); err != nil {
+func readAvailable[T any](ctx context.Context, s *Store, roomID *string, day time.Time, days int, read func(pgx.Tx) ([]T, error)) ([]T, error) {
+	const maxAttempts = 3
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead}
+	for attempt := 1; ; attempt++ {
+		var result []T
+		err := pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
+			var exists, missing bool
+			err := tx.QueryRow(ctx, "SELECT $1::uuid IS NULL OR EXISTS(SELECT 1 FROM rooms WHERE id=$1), EXISTS("+missingSlotsSQL+")",
+				roomID, day, days).Scan(&exists, &missing)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return domain.ErrRoomNotFound
+			}
+			if missing {
+				if _, err := tx.Exec(ctx, generateSlotsSQL, roomID, day, days); err != nil {
+					return err
+				}
+			}
+			result, err = read(tx)
+			return err
+		})
+		if err == nil {
+			return result, nil
+		}
+		var pgErr *pgconn.PgError
+		if attempt == maxAttempts || !errors.As(err, &pgErr) || pgErr.Code != "40001" {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 	}
-	rows, err := s.pool.Query(ctx, `SELECT s.id, s.starts_at, s.ends_at
+}
+
+func (s *Store) Slots(ctx context.Context, roomID string, date time.Time) ([]domain.Slot, error) {
+	day := date.UTC().Truncate(24 * time.Hour)
+	return readAvailable(ctx, s, &roomID, day, 1, func(tx pgx.Tx) ([]domain.Slot, error) {
+		rows, err := tx.Query(ctx, `SELECT s.id, s.starts_at, s.ends_at
 		FROM scheduled_slots s WHERE s.room_id = $1 AND s.starts_at >= $2 AND s.starts_at < $3
 		  AND NOT room_slot_closed(s.room_id,s.starts_at,s.ends_at)
 		  AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.slot_id = s.id AND b.status = 'active')
 		ORDER BY s.starts_at`, roomID, day, day.AddDate(0, 0, 1))
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Slot, error) {
-		var slot domain.Slot
-		err := row.Scan(&slot.ID, &slot.Start, &slot.End)
-		slot.RoomID, slot.Start, slot.End = roomID, slot.Start.UTC(), slot.End.UTC()
-		return slot, err
+		if err != nil {
+			return nil, err
+		}
+		return pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Slot, error) {
+			var slot domain.Slot
+			err := row.Scan(&slot.ID, &slot.Start, &slot.End)
+			slot.RoomID, slot.Start, slot.End = roomID, slot.Start.UTC(), slot.End.UTC()
+			return slot, err
+		})
 	})
 }
