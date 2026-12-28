@@ -266,7 +266,7 @@ services:
     networks: [default, monitoring]
     restart: unless-stopped
   grafana:
-    image: grafana/grafana:13.4.0
+    image: grafana/grafana:13.4.1
     profiles: [monitoring]
     environment:
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
